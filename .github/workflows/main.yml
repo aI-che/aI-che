@@ -1,31 +1,39 @@
-name: Generate Snake
+name: Project Snake
 
 on:
   schedule:
     - cron: "0 */6 * * *"
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [snake.py, .github/workflows/main.yml]
 
 permissions:
   contents: write
 
+concurrency: project-snake
+
 jobs:
-  generate:
+  update:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-
+    timeout-minutes: 5
     steps:
-      - name: Generate Snake
-        uses: Platane/snk@v3
-        with:
-          github_user_name: aI-che
-          outputs: |
-            dist/github-contribution-grid-snake.gif
-            dist/github-contribution-grid-snake.svg
-
-      - name: Publish Snake
-        uses: crazy-max/ghaction-github-pages@v3.1.0
-        with:
-          target_branch: output
-          build_dir: dist
+      - uses: actions/checkout@v4
+      - name: Build the public project map
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          gh api --paginate "users/$GITHUB_REPOSITORY_OWNER/repos?type=owner&sort=created&per_page=100" \
+            --jq '.[] | select(.private == false and .fork == false and .name != .owner.login) | .name' \
+            | python3 snake.py "$RUNNER_TEMP/projects.svg"
+      - name: Update only the SVG when the list changes
+        run: |
+          set -e
+          git fetch --depth=1 origin output
+          git switch --detach FETCH_HEAD
+          cp "$RUNNER_TEMP/projects.svg" projects.svg
+          git add projects.svg
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Refresh public project map'
+          git push origin HEAD:output
